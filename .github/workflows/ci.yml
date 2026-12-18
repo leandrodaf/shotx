@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Smoke test on a virtual X server
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          Xvfb :99 -screen 0 1280x720x24 &
+          sleep 1
+          export DISPLAY=:99
+          ./target/release/shotx monitors
+          ./target/release/shotx full --tmp --json
+          ./target/release/shotx see --json
+          ./target/release/shotx region 10 10 100 50 -o /tmp/r.png && file /tmp/r.png | grep -q "100 x 50"
+          ./target/release/shotx full --copy-only
+          ./target/release/shotx paste -o /tmp/p.png && file /tmp/p.png | grep -q "1280 x 720"

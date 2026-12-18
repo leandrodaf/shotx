@@ -1,0 +1,59 @@
+name: release
+
+# Push a tag like v0.1.0 (matching Cargo.toml): builds for x86_64 and aarch64 and
+# publishes a GitHub release with the archives and their SHA-256.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tag matches Cargo.toml
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != Cargo.toml v$v"; exit 1; }
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - name: Package
+        run: |
+          d=shotx-linux-${{ matrix.arch }}
+          mkdir "$d"
+          cp target/release/shotx README.md LICENSE "$d/"
+          cp -r skills "$d/"
+          tar -czf "$d.tar.gz" "$d"
+          sha256sum "$d.tar.gz" > "$d.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shotx-linux-${{ matrix.arch }}
+          path: shotx-linux-${{ matrix.arch }}.tar.gz*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=""
+          [ -f "docs/releases/${GITHUB_REF_NAME}.md" ] && notes="--notes-file docs/releases/${GITHUB_REF_NAME}.md"
+          gh release create "${GITHUB_REF_NAME}" dist/* --title "shotx ${GITHUB_REF_NAME#v}" ${notes:---generate-notes}
